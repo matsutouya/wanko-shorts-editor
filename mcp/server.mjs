@@ -18,6 +18,7 @@ import os from 'node:os';
 import {McpServer} from '@modelcontextprotocol/sdk/server/mcp.js';
 import {StdioServerTransport} from '@modelcontextprotocol/sdk/server/stdio.js';
 import {z} from 'zod';
+import {storeMusic} from '../server/music-file.mjs';
 
 const ROOT = path.resolve(import.meta.dirname, '..');
 const PUBLIC = path.join(ROOT, 'public');
@@ -347,8 +348,10 @@ server.registerTool('set_music', {description: 'Set or remove the music track. f
   const p = load(project_id);
   if (file === null) { p.music = null; await save(project_id, p); return text('Music removed'); }
   let src = file;
-  if (path.isAbsolute(file)) { if (!fs.existsSync(file)) throw new Error(`file not found: ${file}`); const dir = path.join(PUBLIC, 'music'); fs.mkdirSync(dir, {recursive: true}); const name = path.basename(file).replace(/[^\w.\-]/g, '_'); fs.copyFileSync(file, path.join(dir, name)); src = `music/${name}`; }
-  else if (!fs.existsSync(path.join(PUBLIC, file))) throw new Error(`not found in public/: ${file}`);
+  if (path.isAbsolute(file)) {
+    if (!fs.existsSync(file)) throw new Error(`file not found: ${file}`);
+    src = await storeMusic(PUBLIC, path.basename(file), file);
+  } else if (!fs.existsSync(path.join(PUBLIC, file))) throw new Error(`not found in public/: ${file}`);
   p.music = {src, volume, startSec: 0, fadeOutSec: fade_out_sec, duck, duckLevel: 0.25}; await save(project_id, p);
   return text(`Music ${src} vol ${volume}, fade ${fade_out_sec}s, duck ${duck}`);
 });
