@@ -8,6 +8,7 @@
 //   render     — export the MultiClip composition to mp4 (job)
 //   health     — environment checks for the Start screen (ffmpeg, WhisperX, keys)
 import {createServer} from 'node:http';
+import {saveProject} from './project-file.mjs';
 import {spawn} from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -217,16 +218,13 @@ const server = createServer(async (req, res) => {
       } catch {
         return json(res, 400, {error: 'bad json'});
       }
-      let prev = {};
       try {
-        prev = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, 'utf8')) : {};
-      } catch {
-        /* corrupt previous file — overwrite */
+        const updatedAt = saveProject(file, incoming);
+        return json(res, 200, {ok: true, updatedAt});
+      } catch (error) {
+        console.error('project save failed:', error);
+        return json(res, 500, {error: 'プロジェクトを保存できませんでした'});
       }
-      const now = new Date().toISOString();
-      const saved = {...incoming, createdAt: prev.createdAt || now, updatedAt: now};
-      fs.writeFileSync(file, JSON.stringify(saved, null, 2));
-      return json(res, 200, {ok: true, updatedAt: now});
     }
     if (req.method === 'DELETE') {
       fs.rmSync(file, {force: true});

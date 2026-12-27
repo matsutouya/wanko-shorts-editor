@@ -12,6 +12,7 @@
 //   captions[] anchored to a clip, times are SOURCE-relative ms
 //   brolls[]   same anchoring
 import fs from 'node:fs';
+import {saveViaBackend} from '../server/project-file.mjs';
 import path from 'node:path';
 import {spawnSync} from 'node:child_process';
 import os from 'node:os';
@@ -47,15 +48,7 @@ function load(id) {
   return p;
 }
 async function save(id, p) {
-  // prefer the backend (single writer, sets updatedAt the same way the UI does)
-  try {
-    const r = await fetch(`${API}/api/projects/${id}`, {method: 'POST', body: JSON.stringify(p)});
-    if (r.ok) return (await r.json()).updatedAt;
-  } catch {}
-  const now = new Date().toISOString();
-  fs.mkdirSync(PROJECTS, {recursive: true});
-  fs.writeFileSync(projFile(id), JSON.stringify({...p, createdAt: p.createdAt || now, updatedAt: now}, null, 2));
-  return now;
+  return saveViaBackend(`${API}/api/projects/${id}`, projFile(id), p);
 }
 async function backendUp() {
   try { return (await fetch(`${API}/api/projects`)).ok; } catch { return false; }
