@@ -26,7 +26,7 @@
     "typecheck": "tsc --noEmit",
     "mcp": "node mcp/server.mjs",
     "build": "vite build",
-    "test": "node --test \"editor/**/*.test.mjs\"",
+    "test": "node --test \"editor/**/*.test.mjs\" \"server/**/*.test.mjs\"",
     "a11y": "node scripts/a11y.mjs"
   },
   "dependencies": {
