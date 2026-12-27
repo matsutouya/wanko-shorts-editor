@@ -61,20 +61,46 @@ test('two overlapping writes use distinct temporary files and expose only comple
   assert.deepEqual(fs.readdirSync(path.dirname(file)), ['edit.json']);
 });
 
-test('unreadable previous JSON is not silently replaced', (t) => {
+test('a read error is not treated as invalid JSON', (t) => {
   const file = project(t);
-  fs.writeFileSync(file, '{"clips":[');
-  assert.throws(() => saveProject(file, {clips: []}), SyntaxError);
-  assert.equal(fs.readFileSync(file, 'utf8'), '{"clips":[');
+  saveProject(file, {name: '変更前'});
+  const readFailure = t.mock.method(fs, 'readFileSync', () => {
+    throw Object.assign(new Error('read failed'), {code: 'EIO'});
+  });
+  assert.throws(() => saveProject(file, {name: '更新'}), {code: 'EIO'});
+  readFailure.mock.restore();
+  assert.equal(read(file).name, '変更前');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['edit.json']);
 });
 
-test('MCP saves locally if the backend is offline', async (t) => {
+test('repair preserves unreadable JSON in a separate backup', (t) => {
   const file = project(t);
+  fs.writeFileSync(file, '{"clips":[');
+  saveProject(file, {clips: []});
+  assert.deepEqual(read(file).clips, []);
+  const dir = path.dirname(file);
+  const backups = fs.readdirSync(dir).filter((f) => f.endsWith('.bak'));
+  assert.equal(backups.length, 1);
+  assert.equal(fs.readFileSync(path.join(dir, backups[0]), 'utf8'), '{"clips":[');
+});
+
+test('if the recovery backup fails the original remains untouched', (t) => {
+  const file = project(t);
+  fs.writeFileSync(file, '{"clips":[');
+  t.mock.method(fs, 'copyFileSync', () => { throw new Error('disk full'); });
+  assert.throws(() => saveProject(file, {clips: []}), /disk full/);
+  assert.equal(fs.readFileSync(file, 'utf8'), '{"clips":[');
+  assert.deepEqual(fs.readdirSync(path.dirname(file)), ['edit.json']);
+});
+
+test('offline MCP creates missing directories and retains the original creation date', async (t) => {
+  const file = path.join(path.dirname(project(t)), 'projects', 'copy.json');
   t.mock.method(globalThis, 'fetch', async () => {
     throw new TypeError('offline', {cause: {code: 'ECONNREFUSED'}});
   });
-  const updatedAt = await saveViaBackend('/mock', file, {name: '新規'});
-  assert.deepEqual(read(file), {name: '新規', createdAt: updatedAt, updatedAt});
+  const createdAt = '2026-01-01T00:00:00.000Z';
+  const updatedAt = await saveViaBackend('/mock', file, {name: '新規', createdAt});
+  assert.deepEqual(read(file), {name: '新規', createdAt, updatedAt});
 });
 
 test('MCP never writes twice on success, HTTP failure or a lost acknowledgement', async (t) => {

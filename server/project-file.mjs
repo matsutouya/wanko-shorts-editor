@@ -3,10 +3,20 @@ import path from 'node:path';
 import {randomUUID} from 'node:crypto';
 
 // The editor and offline MCP must never truncate the last good project.
-export function saveProject(file, project) {
+export function saveProject(file, project, originalCreationTime) {
   const prev = fs.statSync(file, {throwIfNoEntry: false});
-  if (prev) fs.accessSync(file, fs.constants.W_OK);
-  const createdAt = prev && JSON.parse(fs.readFileSync(file, 'utf8')).createdAt;
+  let createdAt = originalCreationTime;
+  let damaged = false;
+  if (prev) {
+    fs.accessSync(file, fs.constants.W_OK);
+    const existing = fs.readFileSync(file, 'utf8');
+    try {
+      createdAt = JSON.parse(existing)?.createdAt || createdAt;
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      damaged = true;
+    }
+  }
   const now = new Date().toISOString();
   const data = JSON.stringify({...project, createdAt: createdAt || now, updatedAt: now}, null, 2);
   const tmp = `${file}.${randomUUID()}.tmp`;
@@ -22,6 +32,8 @@ export function saveProject(file, project) {
     } finally {
       fs.closeSync(fd);
     }
+    // Recovery is allowed only if the previous bytes can be kept outside the .json listing.
+    if (damaged) fs.copyFileSync(file, `${file}.${randomUUID()}.bak`, fs.constants.COPYFILE_EXCL);
     fs.renameSync(tmp, file);
   } catch (error) {
     fs.rmSync(tmp, {force: true});
@@ -39,7 +51,7 @@ export async function saveViaBackend(url, file, project) {
   } catch (error) {
     if (error.cause?.code !== 'ECONNREFUSED') throw error;
     fs.mkdirSync(path.dirname(file), {recursive: true});
-    return saveProject(file, project);
+    return saveProject(file, project, project.createdAt);
   }
   if (!response.ok) throw new Error(`プロジェクトを保存できませんでした (HTTP ${response.status})`);
   const {updatedAt} = await response.json();
