@@ -1,5 +1,6 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {useEditor} from './store';
+import type {OpenState} from './projectOpen';
 import {IconButton} from './IconButton';
 
 export type ProjectMeta = {id: string; name: string; clips: number; updatedAt: string | null; thumb: string | null};
@@ -26,10 +27,11 @@ const healthText: Record<string, {label: string; hint: string}> = {
 // Home screen: open a recent project, or drop clips to start a new one.
 export const Start: React.FC<{
   projects: ProjectMeta[];
+  openState: OpenState;
   onNew: () => void;
   onOpen: (id: string) => void;
   onRefresh: () => void;
-}> = ({projects, onNew, onOpen, onRefresh}) => {
+}> = ({projects, openState, onNew, onOpen, onRefresh}) => {
   const {clips, addClip} = useEditor();
   const inputRef = useRef<HTMLInputElement>(null);
   const [busy, setBusy] = useState<string | null>(null);
@@ -132,6 +134,8 @@ export const Start: React.FC<{
         {projects.length > 0 && (
           <section aria-labelledby="recent-heading" className="mt-10">
             <h2 id="recent-heading" className="text-label-bold font-label-bold uppercase tracking-wider text-on-surface-variant mb-3">最近のプロジェクト</h2>
+            {openState.loadingId && <p role="status" className="text-body-sm text-primary mb-3">プロジェクトを読み込んでいます…</p>}
+            {openState.error && <p role="alert" className="text-body-sm text-error mb-3">{openState.error}</p>}
             <ul className="grid grid-cols-3 gap-3 list-none m-0 p-0">
               {projects.map((p) => {
                 const clipsLabel = `動画 ${p.clips}本`;
@@ -142,6 +146,7 @@ export const Start: React.FC<{
                     <button
                       type="button"
                       onClick={() => onOpen(p.id)}
+                      aria-busy={openState.loadingId === p.id}
                       aria-label={`${p.name}を開く、${clipsLabel}、更新: ${ago(p.updatedAt) || '不明'}`}
                       className="w-full text-left cursor-pointer"
                     >
