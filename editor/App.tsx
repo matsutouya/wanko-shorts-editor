@@ -9,6 +9,7 @@ const META0 = {durationInFrames: 1, fps: 30, width: 1080, height: 1920};
 // Opening or creating a project switches to the editor.
 export const App: React.FC = () => {
   const {init, setProjectInfo} = useEditor();
+  const [loadedAt, setLoadedAt] = useState<string | null>(null);
   const [view, setView] = useState<'start' | 'editor'>('start');
   const [projects, setProjects] = useState<ProjectMeta[]>([]);
 
@@ -24,7 +25,10 @@ export const App: React.FC = () => {
 
   const openProject = async (id: string) => {
     try {
-      const p = await fetch('/api/projects/' + id).then((r) => r.json());
+      const response = await fetch('/api/projects/' + id);
+      if (!response.ok) return;
+      const p = await response.json();
+      setLoadedAt(p.updatedAt ?? '');
       init(META0, p.captions ?? [], p.accentColor, p.clips ?? [], p.music ?? null, p.brolls ?? [], p.brollAssets ?? []);
       setProjectInfo(id, p.name || '無題のプロジェクト');
       setView('editor');
@@ -35,6 +39,7 @@ export const App: React.FC = () => {
 
   // new project: Start already populated clips via upload; assign an id and go
   const newProject = () => {
+    setLoadedAt(null);
     setProjectInfo(`p-${Date.now()}`, '無題のプロジェクト');
     setView('editor');
   };
@@ -46,5 +51,5 @@ export const App: React.FC = () => {
   };
 
   if (view === 'start') return <Start projects={projects} onNew={newProject} onOpen={openProject} onRefresh={refresh} />;
-  return <Editor onBackToStart={backToStart} />;
+  return <Editor loadedAt={loadedAt} onBackToStart={backToStart} />;
 };
