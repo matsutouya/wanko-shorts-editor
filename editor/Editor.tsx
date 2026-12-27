@@ -1,4 +1,5 @@
 import React, {useEffect, useLayoutEffect, useMemo, useRef, useState} from 'react';
+import {projectSave} from './projectSave';
 import {Player, type PlayerRef} from '@remotion/player';
 import {MultiClipVideo} from '../src/MultiClipVideo';
 import {placeClips, sampleTransform} from '../src/timeline';
@@ -62,7 +63,7 @@ function pollJob(
 
 const META_RELOAD = {durationInFrames: 1, fps: 30, width: 1080, height: 1920};
 
-export const Editor: React.FC<{onBackToStart: () => void}> = ({onBackToStart}) => {
+export const Editor: React.FC<{loadedAt: string | null; onBackToStart: () => void}> = ({loadedAt, onBackToStart}) => {
   const {
     meta, projectId, projectName, clips, music, captions, brolls, accentColor, selectedId, currentFrame, past, future,
     brollAssets, dupSuggestion, selectedClipId, select, selectClip, setCurrentFrame, setTopPct, setCaptionScale, setBrollScale, setKeyframe, removeKeyframe, setCaptions, setBrolls, setClipOrder, applyAutocut, removeClips, setDupSuggestion, setProjectName, pushHistory, undo, redo,
@@ -96,45 +97,44 @@ export const Editor: React.FC<{onBackToStart: () => void}> = ({onBackToStart}) =
 
   // (project load + Start/Editor routing live in App.tsx)
 
-  // autosave the whole project to its own file (debounced). Note: no clips.length
-  // guard — deleting the last clip must persist too (init() nulls projectId, so a
-  // freshly cleared state never overwrites another project).
-  const lastSeenUpdate = useRef<string | null>(null); // updatedAt we wrote or loaded — anything newer came from outside
-  useEffect(() => {
-    if (!meta || !projectId) return;
-    const t = setTimeout(() => {
-      fetch('/api/projects/' + projectId, {
-        method: 'POST',
-        body: JSON.stringify({name: projectName, clips, music, captions, brolls, brollAssets, accentColor}),
-      })
-        .then((r) => r.json())
-        .then((x) => { if (x?.updatedAt) lastSeenUpdate.current = x.updatedAt; })
-        .catch(() => {});
-    }, 600);
-    return () => clearTimeout(t);
-  }, [meta, projectId, projectName, clips, music, captions, brolls, brollAssets, accentColor]);
+  const saver = useMemo(() => projectId && projectSave('/api/projects/' + projectId, () => {
+    const current = useEditor.getState();
+    if (current.projectId !== projectId) throw new Error('project changed');
+    const {projectName: name, clips, music, captions, brolls, brollAssets, accentColor} = current;
+    return JSON.stringify({name, clips, music, captions, brolls, brollAssets, accentColor});
+  }, loadedAt), [projectId, loadedAt]);
 
-  // Live reload: the MCP server (Claude) writes the same project file. Poll its
-  // updatedAt and pull the new state in when someone else saved it.
+  const saveFailed = () => notify('保存できませんでした。編集内容を残しています。一覧に戻る操作で再試行できます。', 'error');
+  const backToStart = () => {
+    if (saver) void saver.leave(onBackToStart).catch(saveFailed);
+  };
+
   useEffect(() => {
-    if (!projectId) return;
-    lastSeenUpdate.current = null;
+    if (!meta || !saver) return;
+    const t = setTimeout(() => { void saver.save().catch(saveFailed); }, 600);
+    return () => clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [meta, saver, projectName, clips, music, captions, brolls, brollAssets, accentColor]);
+
+  // Accept MCP updates only while this project's local snapshot is clean.
+  useEffect(() => {
+    if (!saver || !projectId) return;
+    let disposed = false;
     const iv = setInterval(async () => {
       try {
         const p = await fetch('/api/projects/' + projectId).then((r) => (r.ok ? r.json() : null));
-        if (!p?.updatedAt) return;
-        if (lastSeenUpdate.current === null) { lastSeenUpdate.current = p.updatedAt; return; } // first tick = baseline
-        if (p.updatedAt <= lastSeenUpdate.current) return;
-        lastSeenUpdate.current = p.updatedAt;
-        const st = useEditor.getState();
-        st.init(META_RELOAD, p.captions ?? [], p.accentColor, p.clips ?? [], p.music ?? null, p.brolls ?? [], p.brollAssets ?? []);
-        st.setProjectInfo(projectId, p.name || '無題のプロジェクト');
-        notify('Claudeによる変更を反映しました', 'ok');
+        if (disposed || !p?.updatedAt || useEditor.getState().projectId !== projectId) return;
+        const applied = saver.acceptExternal(p.updatedAt, () => {
+          const st = useEditor.getState();
+          st.init(META_RELOAD, p.captions ?? [], p.accentColor, p.clips ?? [], p.music ?? null, p.brolls ?? [], p.brollAssets ?? []);
+          st.setProjectInfo(projectId, p.name || '無題のプロジェクト');
+        });
+        if (applied) notify('Claudeによる変更を反映しました', 'ok');
       } catch { /* backend hiccup — try again next tick */ }
     }, 2000);
-    return () => clearInterval(iv);
+    return () => { disposed = true; clearInterval(iv); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectId]);
+  }, [projectId, saver]);
 
   // Global keyboard (see editor/keys.ts for the map). Not while typing; Space
   // is left to a keyboard-focused control so Tab + Space activates it.
@@ -513,7 +513,7 @@ export const Editor: React.FC<{onBackToStart: () => void}> = ({onBackToStart}) =
       <header className="bg-surface-container border-b border-outline-variant flex justify-between items-center h-12 px-4 z-50 shrink-0">
         <div className="flex items-center gap-3">
           <h1 className="sr-only">わんこショート編集</h1>
-          <button type="button" onClick={onBackToStart} aria-label="プロジェクト一覧に戻る" title="プロジェクト一覧に戻る" className="flex items-center gap-1 text-on-surface-variant hover:text-on-surface transition-colors">
+          <button type="button" onClick={backToStart} aria-label="プロジェクト一覧に戻る" title="プロジェクト一覧に戻る" className="flex items-center gap-1 text-on-surface-variant hover:text-on-surface transition-colors">
             <span aria-hidden="true" className="material-symbols-outlined text-[20px]">arrow_back</span>
             <span className="text-headline-md font-headline-md font-bold">わんこショート編集</span>
           </button>
