@@ -14,6 +14,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
 import {createHash} from 'node:crypto';
+import {storeMusic} from './music-file.mjs';
 
 // run a command async, resolve {code, stdout, stderr}
 const run = (cmd, args, opts = {}) =>
@@ -234,14 +235,13 @@ const server = createServer(async (req, res) => {
 
   // ---- upload a music track → public/music/ ----
   if (req.method === 'POST' && url.pathname === '/api/music') {
-    const safe = (url.searchParams.get('name') || 'track.mp3').replace(/[^\w.\-]/g, '_');
-    const dir = path.join(PUBLIC, 'music');
-    fs.mkdirSync(dir, {recursive: true});
-    const ws = fs.createWriteStream(path.join(dir, safe));
-    req.pipe(ws);
-    ws.on('finish', () => json(res, 200, {src: `music/${safe}`}));
-    ws.on('error', () => json(res, 500, {error: 'write failed'}));
-    return;
+    try {
+      const src = await storeMusic(PUBLIC, url.searchParams.get('name') || 'track.mp3', req);
+      return json(res, 200, {src});
+    } catch (error) {
+      console.error('music import failed:', error);
+      return json(res, 500, {error: 'write failed'});
+    }
   }
 
   // ---- audio waveform peaks for a local media file (cached) ----
