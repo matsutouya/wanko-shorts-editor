@@ -10,6 +10,7 @@ import {Inspector} from './Inspector';
 import {IconButton} from './IconButton';
 import {isTypingTarget, resolveKey} from './keys';
 import {focusIsFromKeyboard} from './modality';
+import {pollJob, startRender} from './jobs';
 
 const fmt = (sec: number) => {
   const s = Math.max(0, sec);
@@ -27,38 +28,6 @@ const isVisibleNode = (el: HTMLElement | null): boolean => {
   }
   return true;
 };
-
-// Poll a background job to completion with dead-job (server restart) + timeout guards.
-function pollJob(
-  base: string,
-  jobId: string,
-  onProgress: (s: {label?: string; progress?: number}) => void,
-  onDone: () => void,
-  onFail: (msg: string) => void,
-  maxAttempts = 600, // ×1.5s ≈ 15 min (exports pass a higher cap)
-) {
-  let attempts = 0;
-  let netFails = 0;
-  const poll = setInterval(async () => {
-    attempts++;
-    let s: {status?: string; label?: string; progress?: number; error?: string};
-    try {
-      s = await fetch(`${base}/${jobId}`).then((x) => x.json());
-      netFails = 0;
-    } catch {
-      if (++netFails > 5) { clearInterval(poll); onFail('サーバーとの接続が切れました'); }
-      return;
-    }
-    if (s.status === 'running') {
-      onProgress(s);
-      if (attempts > maxAttempts) { clearInterval(poll); onFail('処理が時間切れになりました'); }
-      return;
-    }
-    clearInterval(poll);
-    if (s.status === 'done') onDone();
-    else onFail(s.error || (s.status === 'unknown' ? '処理が見つかりません。サーバーが再起動した可能性があります' : '処理に失敗しました'));
-  }, 1500);
-}
 
 const META_RELOAD = {durationInFrames: 1, fps: 30, width: 1080, height: 1920};
 
@@ -222,25 +191,24 @@ export const Editor: React.FC<{onBackToStart: () => void}> = ({onBackToStart}) =
     );
   });
 
-  const exportVideo = async (draft = false) => {
+  const renderRequest = useRef<AbortController | null>(null);
+  useEffect(() => () => renderRequest.current?.abort(), [projectId]);
+
+  const exportVideo = (draft = false) => {
+    renderRequest.current?.abort();
+    const request = new AbortController();
+    renderRequest.current = request;
     setExp({status: 'running', progress: 0});
-    try {
-      const r = await fetch('/api/render', {method: 'POST', body: JSON.stringify({clips, music, captions, brolls, accentColor, draft})}).then((x) => x.json());
-      pollJob(
-        '/api/render', r.jobId,
-        (s) => setExp({status: 'running', progress: s.progress ?? 0}),
-        async () => {
-          const s = await fetch('/api/render/' + r.jobId).then((x) => x.json());
-          setExp(s);
-          notify('動画の書き出しが完了しました', 'ok');
-        },
-        (msg) => { setExp({status: 'error'}); notify('動画の書き出しに失敗しました: ' + msg, 'error'); },
-        2400, // renders can take a while — allow up to ~1h
-      );
-    } catch {
-      setExp({status: 'error'});
-      notify('動画の書き出しを開始できませんでした', 'error');
-    }
+    void startRender(
+      JSON.stringify({clips, music, captions, brolls, accentColor, draft}),
+      request.signal,
+      (progress) => setExp({status: 'running', progress}),
+      (file) => {
+        setExp({status: 'done', progress: 100, file});
+        notify('動画の書き出しが完了しました', 'ok');
+      },
+      (msg) => { setExp({status: 'error'}); notify('動画の書き出しに失敗しました: ' + msg, 'error'); },
+    );
   };
 
   const generateCaptions = async () => {
